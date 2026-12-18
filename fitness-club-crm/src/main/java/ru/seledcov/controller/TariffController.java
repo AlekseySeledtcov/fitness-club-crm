@@ -9,6 +9,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -58,6 +59,23 @@ public class TariffController {
     public ResponseEntity<List<TariffResponseDto>> getAllTariffs() {
 
         List<TariffResponseDto> body = tariffService.getAllTariffs();
+
+        return ResponseEntity
+                .status(HttpStatus.OK)
+                .body(body);
+    }
+
+    @PutMapping("/{id}")
+    public ResponseEntity<TariffResponseDto> updateTariff(
+            @PathVariable
+            @Positive
+            long id,
+            @RequestBody
+            @Valid
+            TariffRequestDto tariffRequestDto
+    ) {
+
+        TariffResponseDto body = tariffService.updateTariff(id, tariffRequestDto);
 
         return ResponseEntity
                 .status(HttpStatus.OK)

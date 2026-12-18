@@ -1,5 +1,6 @@
 package ru.seledcov.controller;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -8,11 +9,13 @@ import org.springframework.http.MediaType;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.web.servlet.MockMvc;
 import ru.seledcov.config.PostgresTestContainer;
+import ru.seledcov.dto.TariffRequestDto;
 import ru.seledcov.entity.Tariff;
 import ru.seledcov.infrastructure.AccessTime;
 import ru.seledcov.infrastructure.ClientCategory;
 import ru.seledcov.infrastructure.SubscriptionType;
 import ru.seledcov.repository.TariffRepository;
+import ru.seledcov.service.TariffFingerprintService;
 
 import java.math.BigDecimal;
 
@@ -23,6 +26,8 @@ import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultHandlers.print;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -34,6 +39,10 @@ public class TariffControllerTest extends PostgresTestContainer {
     private MockMvc mockMvc;
     @Autowired
     private TariffRepository tariffRepository;
+    @Autowired
+    private ObjectMapper objectMapper;
+    @Autowired
+    private TariffFingerprintService tariffFingerprintService;
 
     @Test
     @WithMockUser
@@ -187,4 +196,211 @@ public class TariffControllerTest extends PostgresTestContainer {
                         .value(String.format("Tariff with id '%d' not found", tariffId)));
 
     }
+
+    @Test
+    @WithMockUser
+    void shouldReturnUpdatedTariff_WhenRequestIsValid() throws Exception {
+
+        TariffRequestDto tariffRequestDto = new TariffRequestDto(
+                "Тренажерный зал",
+                SubscriptionType.SELF_SERVICE,
+                ClientCategory.ADULT,
+                true,
+                null,
+                30,
+                AccessTime.ALL_DAY,
+                new BigDecimal("3500.00")
+        );
+        Tariff tariff = createTariff(tariffRequestDto);
+
+        Tariff savedTariff = tariffRepository.saveAndFlush(tariff);
+        String oldFingerprint = savedTariff.getFingerprint();
+        long id = savedTariff.getId();
+
+        mockMvc.perform(
+                        put("/app/v1/tariffs/" + id)
+                                .with(csrf())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("""
+                                          {
+                                          "name": "Тренажерный зал",
+                                          "type": "selfService",
+                                          "clientCategory": "adult",
+                                          "unlimited": true,
+                                          "durationDays": 60,
+                                          "accessTime": "day",
+                                          "price": 6000.00
+                                          }
+                                        """)
+                )
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(savedTariff.getId()))
+                .andExpect(jsonPath("$.name").value("Тренажерный зал"))
+                .andExpect(jsonPath("$.type").value("SELF_SERVICE"))
+                .andExpect(jsonPath("$.clientCategory").value("ADULT"))
+                .andExpect(jsonPath("$.unlimited").value(true))
+                .andExpect(jsonPath("$.totalVisits").value(nullValue()))
+                .andExpect(jsonPath("$.durationDays").value(60))
+                .andExpect(jsonPath("$.accessTime").value("DAY"))
+                .andExpect(jsonPath("$.price").value(6000.0))
+                .andExpect(jsonPath("$.active").value(false));
+
+        Tariff updatedTariff = tariffRepository.findById(id)
+                .orElseThrow();
+        assertThat(tariffRepository.count()).isEqualTo(1L);
+        assertThat(updatedTariff.getFingerprint())
+                .isNotEqualTo(oldFingerprint);
+        assertThat(updatedTariff.getDurationDays()).isEqualTo(60);
+        assertThat(updatedTariff.getPrice())
+                .isEqualByComparingTo("6000.00");
+        assertThat(updatedTariff.getAccessTime()).isEqualTo(AccessTime.DAY);
+    }
+
+    @Test
+    @WithMockUser
+    void shouldReturnNotFound_WhenUpdatingNonExistingTariff() throws Exception {
+        long id = Long.MAX_VALUEgit status --short --branch;
+
+        mockMvc.perform(
+                        put("/app/v1/tariffs/" + id)
+                                .with(csrf())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("""
+                                          {
+                                          "name": "Тренажерный зал",
+                                          "type": "selfService",
+                                          "clientCategory": "adult",
+                                          "unlimited": true,
+                                          "durationDays": 60,
+                                          "accessTime": "day",
+                                          "price": 6000.00
+                                          }
+                                        """)
+                )
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.message").value(String.format("Tariff with id '%d' not found", id)));
+    }
+
+    @Test
+    @WithMockUser
+    void shouldReturnConflict_WhenUpdatedTariffAlreadyExists() throws Exception {
+
+        String jsonContent = """
+                {
+                "name": "Тренажерный зал",
+                "type": "selfService",
+                "clientCategory": "adult",
+                "unlimited": true,
+                "durationDays": 30,
+                "accessTime": "day",
+                "price": 3500.00
+                }
+                """;
+        TariffRequestDto existingTariffRequestDto = objectMapper.readValue(jsonContent, TariffRequestDto.class);
+        Tariff existingTariff = tariffRepository.saveAndFlush(createTariff(existingTariffRequestDto));
+
+        TariffRequestDto tariffToUpdateDto = new TariffRequestDto(
+                "Тренажерный зал",
+                SubscriptionType.SELF_SERVICE,
+                ClientCategory.BENEFIT,
+                true,
+                null,
+                30,
+                AccessTime.ALL_DAY,
+                new BigDecimal("2000.00")
+        );
+        Tariff tariffToUpdate = tariffRepository.saveAndFlush(createTariff(tariffToUpdateDto));
+        String oldFingerprint = tariffToUpdate.getFingerprint();
+
+        mockMvc.perform(
+                        put("/app/v1/tariffs/" + tariffToUpdate.getId())
+                                .with(csrf())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(jsonContent)
+                )
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.message")
+                        .value(String.format("Tariff with fingerprint '%s' already exists", existingTariff.getFingerprint())));
+
+        Tariff unchangedTariff = tariffRepository.findById(tariffToUpdate.getId())
+                .orElseThrow();
+
+        assertThat(tariffRepository.count())
+                .isEqualTo(2L);
+        assertThat(unchangedTariff.getFingerprint())
+                .isEqualTo(oldFingerprint);
+        assertThat(unchangedTariff.getClientCategory())
+                .isEqualTo(ClientCategory.BENEFIT);
+        assertThat(unchangedTariff.getPrice())
+                .isEqualTo(tariffToUpdate.getPrice());
+        assertThat(unchangedTariff.getAccessTime())
+                .isEqualTo(tariffToUpdate.getAccessTime());
+    }
+
+    @Test
+    @WithMockUser
+    void shouldReturnBadRequest_WhenUpdateRequestIsInvalid() throws Exception {
+
+        TariffRequestDto tariffRequestDto = new TariffRequestDto(
+                "Тренажерный зал",
+                SubscriptionType.SELF_SERVICE,
+                ClientCategory.ADULT,
+                true,
+                null,
+                30,
+                AccessTime.ALL_DAY,
+                new BigDecimal("3500.00")
+        );
+        Tariff tariff = createTariff(tariffRequestDto);
+
+        Tariff savedTariff = tariffRepository.saveAndFlush(tariff);
+        String oldFingerprint = savedTariff.getFingerprint();
+        long id = savedTariff.getId();
+
+        mockMvc.perform(
+                        put("/app/v1/tariffs/" + id)
+                                .with(csrf())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("""
+                                          {
+                                          "name": "",
+                                          "type": "selfService",
+                                          "clientCategory": "adult",
+                                          "unlimited": true,
+                                          "durationDays": 60,
+                                          "accessTime": "day",
+                                          "price": 6000.00
+                                          }
+                                        """)
+                )
+                .andDo(print())
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.message").value("name: must not be blank"));
+
+        Tariff unchangedTariff = tariffRepository.findById(id).orElseThrow();
+
+        assertThat(tariffRepository.count()).isEqualTo(1L);
+        assertThat(unchangedTariff.getFingerprint()).isEqualTo(oldFingerprint);
+        assertThat(unchangedTariff.getDurationDays()).isEqualTo(30);
+        assertThat(unchangedTariff.getName()).isEqualTo("Тренажерный зал");
+    }
+
+    private Tariff createTariff(TariffRequestDto tariffRequestDto) {
+        Tariff tariff = new Tariff();
+        tariff.setName(tariffRequestDto.name());
+        tariff.setType(tariffRequestDto.type());
+        tariff.setClientCategory(tariffRequestDto.clientCategory());
+        tariff.setUnlimited(tariffRequestDto.unlimited());
+        tariff.setTotalVisits(tariffRequestDto.totalVisits());
+        tariff.setDurationDays(tariffRequestDto.durationDays());
+        tariff.setAccessTime(tariffRequestDto.accessTime());
+        tariff.setPrice(tariffRequestDto.price());
+        tariff.setActive(false);
+        tariff.setFingerprint(tariffFingerprintService.calculateFingerprint(tariffRequestDto));
+        return tariff;
+    }
+
 }
