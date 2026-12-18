@@ -259,7 +259,7 @@ public class TariffControllerTest extends PostgresTestContainer {
     @Test
     @WithMockUser
     void shouldReturnNotFound_WhenUpdatingNonExistingTariff() throws Exception {
-        long id = Long.MAX_VALUEgit status --short --branch;
+        long id = Long.MAX_VALUE;
 
         mockMvc.perform(
                         put("/app/v1/tariffs/" + id)
